@@ -100,19 +100,25 @@ PYEOF
     "$PY" -m pip install "huggingface_hub[cli,hf_xet]>=0.32"
   fi
 
-  # MultiTalk (nœud WanVideoWrapper) réécrit le forward de wav2vec2 à l'ancienne. Avec transformers 5,
-  # l'encodeur ne rend plus les couches intermédiaires (hidden_states = None → « 'NoneType' object is
-  # not subscriptable » dans MultiTalkWav2VecEmbeds). On tient la dernière 4.x (ComfyUI demande
-  # >= 4.50.3), vérifiée à CHAQUE démarrage : une image construite avant ce correctif est remise en ordre.
-  local tf_voulu="4.57.6" tf_la
-  tf_la="$("$PY" -c 'import transformers; print(transformers.__version__)' 2>/dev/null || echo absent)"
-  if [ "$tf_la" != "$tf_voulu" ]; then
-    log "transformers : $tf_la -> $tf_voulu (MultiTalk incompatible avec transformers 5)"
-    "$PY" -m pip install "transformers==$tf_voulu"
+  # Jeu de versions TENU, vérifié à CHAQUE démarrage (une image construite avant est remise en ordre) :
+  #  - transformers 4.57.6 : MultiTalk (WanVideoWrapper) réécrit le forward de wav2vec2 à l'ancienne ;
+  #    avec transformers 5, l'encodeur ne rend plus les couches intermédiaires (hidden_states = None,
+  #    « 'NoneType' object is not subscriptable » dans MultiTalkWav2VecEmbeds). Vérifié : 5.27.1 → None,
+  #    4.57.6 → 13 couches.
+  #  - transformers 4.x exige huggingface-hub < 1.0, or diffusers >= 0.40 exige hub >= 1.23 : sans
+  #    tenir diffusers, pip descend hub, diffusers ne s'importe plus et TOUT WanVideoWrapper disparaît
+  #    (« Node 'MultiTalkModelLoader' not found »). diffusers 0.39.0 = la dernière qui accepte hub < 1.0
+  #    (tout ce que le nœud importe de diffusers y est ; imports vérifiés) ; peft 0.17.1 = le minimum du nœud.
+  local voulu="transformers==4.57.6 diffusers==0.39.0 peft==0.17.1" la
+  la="$("$PY" -c 'import transformers, diffusers, peft; print(f"transformers=={transformers.__version__} diffusers=={diffusers.__version__} peft=={peft.__version__}")' 2>/dev/null || echo absent)"
+  if [ "$la" != "$voulu" ]; then
+    log "versions : $la -> $voulu"
+    # shellcheck disable=SC2086
+    "$PY" -m pip install $voulu "huggingface_hub[cli,hf_xet]>=0.32"
   fi
 
-  "$PY" -c "import sageattention, hf_xet, transformers; assert transformers.__version__ == '$tf_voulu'" \
-    && log "environnement prêt (sageattention, hf_xet, transformers $tf_voulu)"
+  "$PY" -c "import sageattention, hf_xet, transformers, diffusers, peft; from diffusers.loaders import PeftAdapterMixin; assert transformers.__version__ == '4.57.6'" \
+    && log "environnement prêt ($voulu)"
 }
 
 # ---- 2. Modèles -------------------------------------------------------------------------------
@@ -219,3 +225,19 @@ if [ "${IT_ENV_ONLY:-0}" = "1" ]; then
 fi
 telecharger_modeles
 demarrer_comfy
+
+# ---- 4. Nœuds du graphe présents ? Sinon la machine ne prend AUCUN travail (un nœud qui n'a pas
+# pu se charger ferait rater chaque vidéo en 2 s et lui coûterait un essai). ----------------------
+NOEUDS_GRAPHE=(CLIPVisionLoader GetImageSizeAndCount ImageResizeKJv2 LoadAudio LoadImage MultiTalkModelLoader
+  MultiTalkWav2VecEmbeds VHS_VideoCombine WanVideoBlockSwap WanVideoClipVisionEncode WanVideoImageToVideoMultiTalk
+  WanVideoLoraSelect WanVideoModelLoader WanVideoPassImagesFromSamples WanVideoSampler WanVideoTextEncodeCached
+  WanVideoVAELoader Wav2VecModelLoader "RIFE VFI")
+manquants="$(curl -sf -m 30 "http://127.0.0.1:$PORT_COMFY/object_info" | "$PY" -c '
+import json, sys
+connus = json.load(sys.stdin)
+print(", ".join(n for n in sys.argv[1:] if n not in connus))' "${NOEUDS_GRAPHE[@]}" || echo "object_info illisible")"
+if [ -n "$manquants" ]; then
+  log "nœuds ComfyUI manquants : $manquants (voir comfyui.log)"
+  exit 1
+fi
+log "nœuds ComfyUI : les ${#NOEUDS_GRAPHE[@]} nœuds du graphe sont chargés"
