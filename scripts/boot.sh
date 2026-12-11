@@ -6,10 +6,11 @@
 # Si ComfyUI ne démarre pas, la machine demande son arrêt au serveur (elle est payée à la minute).
 #
 # Variables d'environnement (aucune valeur dans ce dépôt) :
-#   MASSCONTENT_URL  adresse du serveur, ex. https://exemple.com (sans / final)
-#   GPU_SECRET       secret partagé avec le serveur, envoyé dans l'en-tête x-gpu-secret
-#   MACHINE_ID       identifiant de la machine (repli : RUNPOD_POD_ID, CONTAINER_ID, nom d'hôte)
-#   HF_TOKEN         (facultatif) jeton Hugging Face pour le repli de téléchargement
+#   MASSCONTENT_BASE_URL  adresse publique du serveur (sans / final)
+#   WORKER_SECRET         le seul secret de la machine (en-tête x-pipeline-secret)
+#   RUNPOD_POD_ID / NOVITA_WORKER_NAME  identifiant de la machine (repli : nom d'hôte)
+#   HF_TOKEN              (facultatif) jeton Hugging Face pour le repli de téléchargement
+#   IDLE_EXIT_SECONDS, HEARTBEAT_SECONDS, POLL_EMPTY_SECONDS : réglages du worker (worker.py)
 set -uo pipefail
 
 LOGS=/workspace/logs
@@ -19,19 +20,19 @@ mkdir -p "$LOGS"
 
 log() { echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] $*" | tee -a "$LOGS/boot.log"; }
 
-machine_id() { echo "${MACHINE_ID:-${RUNPOD_POD_ID:-${CONTAINER_ID:-$(hostname)}}}"; }
+machine_id() { echo "${RUNPOD_POD_ID:-${NOVITA_WORKER_NAME:-$(hostname)}}"; }
 
 demander_arret() {
   local raison="$1"
-  if [ -z "${MASSCONTENT_URL:-}" ] || [ -z "${GPU_SECRET:-}" ]; then
-    log "arrêt impossible à demander : MASSCONTENT_URL ou GPU_SECRET absent ($raison)"
+  if [ -z "${MASSCONTENT_BASE_URL:-}" ] || [ -z "${WORKER_SECRET:-}" ]; then
+    log "arrêt impossible à demander : MASSCONTENT_BASE_URL ou WORKER_SECRET absent ($raison)"
     return 1
   fi
   local corps
   corps="$("$PY" -c 'import json, sys; print(json.dumps({"machineId": sys.argv[1], "raison": sys.argv[2]}))' "$(machine_id)" "$raison")"
   if curl -sS -m 30 --retry 5 --retry-all-errors -o /dev/null -w "%{http_code}" \
-       -X POST "$MASSCONTENT_URL/api/gpu/arret" \
-       -H "content-type: application/json" -H "x-gpu-secret: $GPU_SECRET" \
+       -X POST "${MASSCONTENT_BASE_URL%/}/api/workers/runpod/terminate" \
+       -H "content-type: application/json" -H "x-pipeline-secret: $WORKER_SECRET" \
        --data "$corps" | grep -q '^2'; then
     log "arrêt demandé au serveur ($raison)"
   else
