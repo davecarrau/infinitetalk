@@ -100,7 +100,19 @@ PYEOF
     "$PY" -m pip install "huggingface_hub[cli,hf_xet]>=0.32"
   fi
 
-  "$PY" -c "import sageattention, hf_xet" && log "environnement prêt (sageattention, hf_xet importés)"
+  # MultiTalk (nœud WanVideoWrapper) réécrit le forward de wav2vec2 à l'ancienne. Avec transformers 5,
+  # l'encodeur ne rend plus les couches intermédiaires (hidden_states = None → « 'NoneType' object is
+  # not subscriptable » dans MultiTalkWav2VecEmbeds). On tient la dernière 4.x (ComfyUI demande
+  # >= 4.50.3), vérifiée à CHAQUE démarrage : une image construite avant ce correctif est remise en ordre.
+  local tf_voulu="4.57.6" tf_la
+  tf_la="$("$PY" -c 'import transformers; print(transformers.__version__)' 2>/dev/null || echo absent)"
+  if [ "$tf_la" != "$tf_voulu" ]; then
+    log "transformers : $tf_la -> $tf_voulu (MultiTalk incompatible avec transformers 5)"
+    "$PY" -m pip install "transformers==$tf_voulu"
+  fi
+
+  "$PY" -c "import sageattention, hf_xet, transformers; assert transformers.__version__ == '$tf_voulu'" \
+    && log "environnement prêt (sageattention, hf_xet, transformers $tf_voulu)"
 }
 
 # ---- 2. Modèles -------------------------------------------------------------------------------
