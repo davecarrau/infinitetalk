@@ -1,0 +1,55 @@
+# Construit et publie ghcr.io/davecarrau/infinitetalk-comfy:latest.
+# Modèle : « Publishing Docker images » (docs.github.com), actions épinglées par empreinte comme
+# GitHub le recommande. Connexion par GITHUB_TOKEN : aucun secret à créer.
+name: Image infinitetalk-comfy
+
+on:
+  push:
+    branches: [main]
+    # Tout ce qui entre dans l'image (les scripts y sont copiés).
+    paths:
+      - Dockerfile
+      - scripts/**
+      - .github/workflows/build-image.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: build-image
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      # L'image de base devel pèse ~20 Go décompressée : on libère le disque de la machine GitHub.
+      - name: Libérer de la place sur le disque
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache /usr/local/share/boost /usr/local/.ghcup
+          sudo docker image prune -af
+          df -h /
+
+      - name: Récupérer le dépôt
+        uses: actions/checkout@v6
+
+      - name: Connexion à ghcr.io
+        uses: docker/login-action@65b78e6e13532edd9afa3aa52ac7964289d1a9c1
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Construire et publier
+        uses: docker/build-push-action@f2a1d5e99d037542a71f64918e516c093c6f3fc4
+        with:
+          context: .
+          push: true
+          tags: ghcr.io/davecarrau/infinitetalk-comfy:latest
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.description=ComfyUI + InfiniteTalk (WanVideoWrapper, SageAttention 2 sm_120)
