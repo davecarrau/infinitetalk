@@ -176,7 +176,12 @@ demarrer_comfy() {
   fi
   mkdir -p "$LOGS"
   log "ComfyUI : démarrage sur 127.0.0.1:$PORT_COMFY"
-  (cd "$COMFY" && nohup "$PY" main.py --listen 127.0.0.1 --port "$PORT_COMFY" >> "$LOGS/comfyui.log" 2>&1 &
+  # SEUL ComfyUI part en arrière-plan, détaché de la sortie de ce script (stdin, stdout, stderr
+  # redirigés) : sinon il garde ouvert le tube « setup-prod.sh | tee » de boot.sh, qui attend
+  # alors pour toujours et le worker ne démarre jamais. (Avant : « cd && nohup … & » mettait
+  # toute la liste en arrière-plan, et cette liste gardait le tube ouvert.)
+  (cd "$COMFY" || exit 1
+   nohup "$PY" main.py --listen 127.0.0.1 --port "$PORT_COMFY" < /dev/null >> "$LOGS/comfyui.log" 2>&1 &
    echo $! > "$LOGS/comfyui.pid")
   local pid attente="${COMFY_ATTENTE_SEC:-600}" i
   pid="$(cat "$LOGS/comfyui.pid")"
